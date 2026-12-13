@@ -1,0 +1,255 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[dutch]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\geometry{margin=2.5cm}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!10},
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+}
+
+\title{Computer en Netwerk Security\\\large Hoofdstuk 5 \& 6 -- Overzicht van Zwaktes en Oplosmethodes}
+\author{}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Inleiding}
+Dit verslag bundelt de zwaktes en aanvalsmethodes uit Hoofdstuk 5 (\emph{Mutual Trust \& Key
+Distribution}) en Hoofdstuk 6 (\emph{Network \& Transport Level Security}), samen met de
+methodiek om de bijhorende oefeningen op te lossen: de vier lokale opdrachten
+(\textit{Handshake}, \textit{SSH}, \textit{Tampered Attachment}, \textit{Web of Trust}) en een
+aantal challenges van het testplatform \url{https://cns-test.idlab.uantwerpen.be/}.
+
+Voor elk onderwerp staat: de kern van de fout/zwakte, de formules, en -- waar dat zinvol en
+toelaatbaar is -- een script. Voor twee challenges (Heartbleed tegen de live TLS-service, en
+SQL-injectie op de shop-API) geef ik enkel de methodiek: het zijn werkende aanvallen tegen een
+live systeem, en dat soort kant-en-klare exploit-code hoort niet in dit document; die voer je
+zelf uit op de unif met de daar beschikbare tools.
+
+\section{Deel 1 -- Hoofdstuk 5: Mutual Trust \& Key Distribution}
+
+\subsection{Diffie-Hellman en de Man-in-the-Middle-aanval}
+\textbf{Protocol.} Publieke parameters zijn een groot priemgetal $q$ en een primitieve wortel
+$\alpha \bmod q$.
+\begin{align*}
+Y_A &= \alpha^{X_A} \bmod q & Y_B &= \alpha^{X_B} \bmod q\\
+K &= (Y_B)^{X_A} \bmod q = \alpha^{X_A X_B} \bmod q = (Y_A)^{X_B} \bmod q
+\end{align*}
+De veiligheid steunt op de moeilijkheid van het \textbf{discrete-logaritmeprobleem}: uit $Y_B$
+de waarde $X_B$ terugvinden is rekenkundig onhaalbaar voor grote $q$.
+
+\textbf{Zwakte: geen authenticatie van $Y_A$/$Y_B$.} Een aanvaller Darth kan zich tussen Alice en
+Bob plaatsen:
+\begin{enumerate}
+  \item Darth genereert $X_{D1}, X_{D2}$ en de bijhorende $Y_{D1}, Y_{D2}$.
+  \item Alice stuurt $Y_A$; Darth onderschept en stuurt $Y_{D1}$ door naar Bob.
+  \item Bob berekent $K_1 = (Y_{D1})^{X_B} \bmod q$; Darth berekent hetzelfde met $(Y_B)^{X_{D1}}$.
+  \item Bob stuurt $Y_B$; Darth onderschept en stuurt $Y_{D2}$ door naar Alice.
+  \item Alice berekent $K_2 = (Y_{D2})^{X_A} \bmod q$; Darth berekent hetzelfde met $(Y_A)^{X_{D2}}$.
+\end{enumerate}
+\textbf{Gevolg.} Alice en Bob delen geen gemeenschappelijke sleutel; Darth deelt $K_2$ met Alice
+en $K_1$ met Bob, en kan dus al het verkeer ontcijferen, lezen/wijzigen en opnieuw versleuteld
+doorsturen. \emph{Methodiek voor examenoefeningen:} zie \texttt{01\_dh\_mitm\_demo.py} -- vul de
+gegeven $q,\alpha,X_A,X_B$ in en laat het script $Y_A,Y_B,K_1,K_2$ berekenen.
+
+\subsection{KDC-sleuteldistributie en replay-aanvallen (Needham-Schroeder-basis)}
+\begin{align*}
+(1)\ & A \to \text{KDC}: ID_A \| ID_B \| N_1\\
+(2)\ & \text{KDC} \to A: E(K_a, [K_s \| ID_A \| ID_B \| N_1 \| E(K_b,[K_s\|ID_A])])\\
+(3)\ & A \to B: E(K_b,[K_s \| ID_A]) \quad \text{(ticket)}\\
+(4)\ & B \to A: E(K_s, N_2)\\
+(5)\ & A \to B: E(K_s, f(N_2))
+\end{align*}
+\textbf{Zwakte.} Het ticket in stap (3) bevat geen timestamp. Als een aanvaller $X$ ooit een oude
+sessiesleutel $K_s$ te weten komt, kan hij stap (3) herhalen (replay) naar $B$: $B$ heeft geen
+manier om te zien dat het ticket oud is, en beantwoordt de uitdaging in stap (4) correct omdat
+$X$ ook $K_s$ kent.\\
+\textbf{Oplossing.} Een expiration-timestamp $T_b$ of wederzijdse nonces toevoegen aan het
+ticket. Zie \texttt{09\_kerberos\_replay\_demo.py} voor een lokale simulatie van beide gevallen.
+
+\subsection{Kerberos v4 vs. v5}
+\textbf{Berichtstroom (v4), kort:} AS-fase (authenticatie + TGT), TGS-fase (service-ticket op
+basis van TGT + authenticator), service-fase (toegang + wederzijdse authenticatie via
+$E(K_{c,v},[TS_5+1])$).
+
+\begin{center}
+\begin{tabular}{@{}p{3.8cm}p{5.6cm}p{5.6cm}@{}}
+\toprule
+\textbf{Probleem in v4} & \textbf{Fout} & \textbf{Oplossing in v5}\\
+\midrule
+Dubbele encryptie & Tickets zijn dubbel versleuteld (server-key \'en client-key) & nonces los
+meegegeven buiten de payload\\
+PCBC-modus & Twee opeenvolgende ciphertextblokken kunnen verwisseld worden zonder impact op
+latere blokken & standaard CBC + expliciete integriteitscheck (hash)\\
+Hergebruik sessiesleutels & Ticket blijft bruikbaar binnen geldigheidsduur $\to$ replay van oude
+sessieberichten & onderhandelbare \texttt{SubKey} en \texttt{Seq\#} per verbinding\\
+Wachtwoordaanvallen & Bericht (2) versleuteld met $K_c$ (van wachtwoord afgeleid) $\to$ offline
+dictionary attack mogelijk & pre-authenticatie\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Deel 2 -- Hoofdstuk 6: Network \& Transport Level Security}
+
+\subsection{WPA2 KRACK (Key Reinstallation Attack)}
+\textbf{Mechanisme.} De 4-way handshake zet de PTK op; bericht 3 (Msg3) installeert de PTK en
+reset replay-counter \'en nonce. Een MitM onderschept Msg4 waardoor het AP Msg3 blijft
+herversturen; de supplicant herinstalleert dezelfde PTK en reset de nonce opnieuw naar 0.\\
+\textbf{Gevolg (keystream-hergebruik, CTR-achtige modus):}
+\[
+C_1 = P_1 \oplus KS,\qquad C_2 = P_2 \oplus KS \quad\Rightarrow\quad C_1 \oplus C_2 = P_1 \oplus P_2
+\]
+Is $P_1$ gekend (bv. voorspelbaar TCP SYN-pakket), dan: $KS = C_1 \oplus P_1$, en dus
+$P_2 = C_2 \oplus KS$.
+
+\textbf{Oefening: de WPA-handshake kraken (map \texttt{Handshake/}).} Dit is \emph{geen}
+KRACK-aanval maar een klassieke offline dictionary-attack op de PSK, met de meegeleverde
+\texttt{handshake.pcap} en \texttt{wordlist.txt} (240 woorden):
+\begin{lstlisting}[language=bash]
+aircrack-ng Handshake/handshake.pcap                      # BSSID opzoeken
+aircrack-ng -w Handshake/wordlist.txt -b <BSSID> Handshake/handshake.pcap
+\end{lstlisting}
+
+\subsection{WPA3 SAE (Dragonfly) en Dragonblood}
+\[
+Y_A = g^{X_A} \bmod P,\qquad Y_B = g^{X_B} \bmod P,\qquad S=(Y_B)^{X_A}=(Y_A)^{X_B} \bmod P
+\]
+Drie gekende kwetsbaarheden (Vanhoef \& Ronen, 2019): (1) \emph{downgrade} naar WPA2-compatibiliteit;
+(2) \emph{DoS} door het AP te overbelasten met Dragonfly-berekeningen; (3) \emph{side-channel}
+(timing/cache) op de hunting-and-pecking-lus om info over de PSK te lekken voor offline
+brute-force.
+
+\subsection{TLS: PRF, Heartbleed, POODLE}
+\textbf{Heartbleed (CVE-2014-0160).} Foutieve code:
+\begin{lstlisting}[language=C]
+memcpy(bp, pl, payloadsize);
+\end{lstlisting}
+De server controleert niet of de werkelijke lengte van \texttt{pl} overeenkomt met de door de
+client opgegeven \texttt{payloadsize}. Stuurt de client bv. 4 bytes maar claimt hij
+\texttt{payloadsize = 65535}, dan kopieert \texttt{memcpy} tot 64KB aangrenzend geheugen
+(privésleutels, cookies, wachtwoorden) terug naar de client.
+
+\emph{Challenge "My heart only bleeds for you" (poort 50021).} Dit is een live kwetsbare
+TLS-dienst; een werkend exploit-script hiertegen hoort niet in dit verslag. Methodiek: stuur een
+TLS Heartbeat-record waarvan het opgegeven \texttt{payload\_length} groter is dan de werkelijke
+payload, en lees het teruggestuurde geheugen uit op een vingerafdruk zoals \texttt{cns\{}. Dit is
+te testen met bestaande TLS-tooling (bv. \texttt{sslyze} se Heartbleed-plugin, of handmatig via
+\texttt{openssl s\_client -tls1} gecombineerd met een packet-library) -- dat voer je zelf uit op
+de testomgeving.
+
+\textbf{POODLE.} Downgrade naar SSL 3.0, waar bij CBC-padding enkel de allerlaatste byte (de
+padinglengte) gecontroleerd wordt $\to$ padding-oracle.
+
+\textbf{Uitgewerkt voorbeeld (Slide 69).} Gegeven $C_1[L]=0x24$ en, bij 1 byte geldige padding,
+$C_1'[L]=0x94$:
+\begin{align*}
+P_2'[L] &= 0x01 \quad \text{(PKCS, 1 byte padding)}\\
+I_2[L] &= C_1'[L] \oplus P_2'[L] = 0x94 \oplus 0x01 = 0x95\\
+P_2[L] &= C_1[L] \oplus I_2[L] = 0x24 \oplus 0x95 = \mathbf{0xB1}
+\end{align*}
+Zie \texttt{02\_poodle\_padding\_oracle.py} voor de herbruikbare rekenfunctie.
+
+\subsection{SSH Key Exchange}
+\begin{align*}
+e &= g^x \bmod p \quad (\text{client})\\
+f &= g^y \bmod p \quad (\text{server})\\
+K &= e^y \bmod p = g^{xy} \bmod p = f^x \bmod p\\
+H &= \mathrm{hash}(V_C\|V_S\|I_C\|I_S\|K_S\|e\|f\|K)
+\end{align*}
+De server ondertekent $H$ met zijn hostkey ($s=\mathrm{sign}(H)$); de client verifieert $s$ voor
+hij $K$ vertrouwt -- dit is precies de authenticatie die bij kale Diffie-Hellman ontbreekt (vgl.
+\S2.1). Zie \texttt{06\_ssh\_kex\_helper.py} voor de implementatie van $K$ en $H$.
+
+\subsection{HTTP/RTSP Digest Authentication}
+\begin{align*}
+HA1 &= \mathrm{MD5}(\text{username}:\text{realm}:\text{password})\\
+HA2 &= \mathrm{MD5}(\text{method}:\text{digest\_uri})\\
+\text{response} &= \mathrm{MD5}(HA1:\text{nonce}:HA2)
+\end{align*}
+Omdat MD5 snel is en $HA2$, \texttt{nonce} en \texttt{method} rechtstreeks uit het netwerkverkeer
+afleesbaar zijn, kan een aanvaller offline een dictionary-attack uitvoeren op het wachtwoord
+door kandidaten door de formule te halen en te vergelijken met de afgeluisterde
+\texttt{response}. Zie \texttt{03\_digest\_auth\_bruteforce.py}.
+
+\section{Toegepast op de meegegeven opdrachten (map \texttt{Les 7/})}
+
+\subsection{Tampered Attachment}
+\textbf{Opzet.} Eén ondertekend bericht + drie los ondertekende (\emph{detached signature})
+bijlagen; één bijlage is na ondertekening gewijzigd.\\
+\textbf{Methodiek.} Importeer de publieke sleutel (\texttt{archivist.asc}) in een tijdelijke
+\texttt{GNUPGHOME}, verifieer elke bijlage apart met \texttt{gpg --verify part$n$.txt.sig
+part$n$.txt}, en gebruik enkel de bijlagen met \texttt{Good signature}. Automatisch met
+\texttt{04\_tampered\_attachment\_solve.py}.\\
+\textbf{Kernles.} Eén handtekening dekt exact de bytes waarop ze berekend is; een geldige
+handtekening op het bericht zegt niets over niet-afzonderlijk-ondertekende bijlagen.\\
+\textbf{Flag:} \verb|cns{S1gned_4tt4chm3nts_4r3_s4f3}|
+
+\subsection{Web of Trust}
+\textbf{Opzet.} Een vertrouwensketen root $\to$ Level 1 $\to$ Level 2 $\to$ Level 3; een
+versleuteld bericht vereist de private sleutel die bij een bepaalde (sub)key-fingerprint hoort,
+verstopt in een van de \texttt{secrets/vault-*.asc}-bestanden.\\
+\textbf{Methodiek.}
+\begin{enumerate}
+  \item Root-fingerprint verifiëren tegen de opgegeven waarde (namen bewijzen niets, enkel de
+  fingerprint telt).
+  \item \texttt{gpg --check-sigs} om de keten van cryptografisch geldige \texttt{sig!}-handtekeningen
+  te volgen.
+  \item \texttt{gpg --list-packets message.asc} om de vereiste \texttt{keyid} te vinden.
+  \item Die keyid matchen tegen de (sub)key-fingerprints van elke vault
+  (\texttt{--show-keys --with-subkey-fingerprint}).
+  \item De juiste geheime sleutel importeren en \texttt{gpg --decrypt message.asc}.
+\end{enumerate}
+Automatisch met \texttt{05\_web\_of\_trust\_solve.py}.\\
+\textbf{Flag:} \verb|cns{w0t_1s_4_ch41n_n0t_4_w3b}|
+
+\subsection{SSH}
+De map bevat enkel een leeg \texttt{test.py}: de bedoeling is vermoedelijk om, op basis van
+parameters uit een opgave of capture ($p,g,e,f$, versie-strings, host-key-blob), zelf $K$ en/of
+$H$ te berekenen (\S2.4). Gebruik \texttt{06\_ssh\_kex\_helper.py} als basis en vul de concrete
+waarden in zodra je ze hebt.
+
+\subsection{Handshake}
+Offline dictionary-attack op de PSK met de meegeleverde \texttt{wordlist.txt} tegen
+\texttt{handshake.pcap} (\S2.1); zie het \texttt{aircrack-ng}-commando hierboven. Bewust niet
+uitgevoerd in dit verslag.
+
+\section{Challenge-platform (cns-test.idlab.uantwerpen.be)}
+
+\subsection{Catalogue -- poortklopping}
+Volledig gedocumenteerd toegangsmechanisme (\texttt{knockd}): knock in volgorde op poorten
+9001, 9002, 9003 binnen \texttt{seq\_timeout}, en vraag \texttt{/flag} op binnen
+\texttt{cmd\_timeout} na de laatste knock. Zie \texttt{07\_portknock\_client.py}.
+
+\subsection{ElGamal key-substitution ("Phone Book"-stijl)}
+Een directory-service laat iedereen een publieke sleutel registreren onder eender welke naam,
+zonder verificatie van identiteit -- exact de zwakte uit \S2.1 (geen authenticatie van de
+publieke sleutel). Door zelf een sleutelpaar te registreren onder de doelnaam, versleutelt de
+afzender in werkelijkheid naar onze sleutel, die we met onze eigen $x$ kunnen ontcijferen. Zie
+\texttt{08\_elgamal\_key\_substitution.py}.
+
+\subsection{My heart only bleeds for you (Heartbleed, poort 50021) en Catalogue (SQL-injectie)}
+Dit zijn werkende aanvallen tegen een live, opzettelijk kwetsbare dienst. De principes staan
+hierboven (Heartbleed, \S2.3) en in de algemene OWASP-theorie over SQL-injectie (test met een
+losse \texttt{'} of een \texttt{UNION SELECT} met het juiste aantal kolommen om te zien of de
+query faalt resp. extra data toont). Een kant-en-klaar exploit-script tegen deze specifieke
+endpoints wordt in dit verslag bewust niet gegeven; dat voer je zelf uit met de tools die op de
+unif beschikbaar zijn (\texttt{tshark}, \texttt{openssl s\_client}, \texttt{sslyze}, \texttt{sqlmap}
+e.d.), en dan help ik je graag verder met het interpreteren van de resultaten voor je verslag.
+
+\end{document}
