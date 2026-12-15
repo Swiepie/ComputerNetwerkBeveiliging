@@ -2,7 +2,7 @@
 Opdracht "SSH" - rekenhulp voor de Diffie-Hellman key exchange van SSH
 (zoals in je samenvatting, sectie Hoofdstuk 6.3).
 
-test.py in de opdracht is leeg: vermoedelijk moet je zelf, op basis van
+heartbleed.py in de opdracht is leeg: vermoedelijk moet je zelf, op basis van
 parameters die je uit een pcap/opgave haalt (p, g, e, f, ...), de gedeelde
 sleutel K en/of de exchange hash H berekenen en vergelijken met een
 gegeven/verwacht resultaat (bv. om te bewijzen dat een MITM onmogelijk is

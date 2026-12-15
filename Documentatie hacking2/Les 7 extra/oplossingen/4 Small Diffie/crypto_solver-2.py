@@ -43,12 +43,12 @@ Samengevoegd uit:
   code/09_extra_rsa_small_e_cube_root.py
   code/10_extra_rsa_cca_malleability.py (als losse functie, oracle nodig)
   code/11_extra_discrete_log_bsgs.py
-  Les 7 extra/oplossingen/1 Spilled totient/test.py
-  Les 7 extra/oplossingen/3 Smooth operator/test.py   (Pohlig-Hellman)
-  Les 7 extra/oplossingen/4 Small Diffie/test.py
-  Les 7 extra/oplossingen/5 Darth in the middle/test.py
-  Les 7 extra/oplossingen/7 Glitch/test.py
-  Les 7 extra/oplossingen/8 Fake primes/test.py
+  Les 7 extra/oplossingen/1 Spilled totient/heartbleed.py
+  Les 7 extra/oplossingen/3 Smooth operator/heartbleed.py   (Pohlig-Hellman)
+  Les 7 extra/oplossingen/4 Small Diffie/heartbleed.py
+  Les 7 extra/oplossingen/5 Darth in the middle/heartbleed.py
+  Les 7 extra/oplossingen/7 Glitch/heartbleed.py
+  Les 7 extra/oplossingen/8 Fake primes/heartbleed.py
 """
 
 import argparse
