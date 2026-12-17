@@ -1,0 +1,22 @@
+# iptables ruleset (iptables-restore format) for the payments gateway.
+# The /flag endpoint listens on tcp/50032.
+
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+
+# Allow established/related traffic back in.
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+
+# Public endpoints are reachable by anyone.
+-A INPUT -p tcp --dport 50032 -m string --string "/knock/" --algo bm -j ACCEPT
+-A INPUT -p tcp --dport 50032 -m string --string "GET / "  --algo bm -j ACCEPT
+
+# The /flag endpoint is DROPped by default. Access is granted dynamically
+# by knockd (see knockd.conf, chain "openPayments") only after the correct
+# knock sequence, and only for the knocking source IP, for 15 seconds.
+-A INPUT -p tcp --dport 50032 -m string --string "/flag" --algo bm -j DROP
+
+COMMIT
