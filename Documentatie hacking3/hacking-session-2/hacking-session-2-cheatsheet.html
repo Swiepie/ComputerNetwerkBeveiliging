@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="nl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CNS Crypto Cheatsheet: RSA, ElGamal, DSA, Key Distribution</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d2327;--mut:#5d6870;--card:#fff;--line:#d9dde0;--ac:#0b6e73;--code:#eef2f3;--warn:#8a4b00}
+@media (prefers-color-scheme:dark){:root{--bg:#14191c;--fg:#e4e8ea;--mut:#9aa6ad;--card:#1b2226;--line:#2f3a40;--ac:#4fc3c8;--code:#0f1417;--warn:#e0a458}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 Georgia,"Times New Roman",serif}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;z-index:5}
+header h1{font:700 1.1rem system-ui,sans-serif;margin:0 0 6px}
+#q{width:100%;max-width:520px;padding:7px 10px;font:inherit;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
+nav{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font:.85rem system-ui,sans-serif}nav a{color:var(--ac)}
+main{max-width:980px;margin:0 auto;padding:16px}
+h2{font:700 1.4rem system-ui,sans-serif;margin:32px 0 8px;border-bottom:2px solid var(--ac);padding-bottom:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 16px;margin:12px 0}
+h3{font:700 1.05rem system-ui,sans-serif;margin:0 0 6px;color:var(--ac)}
+.tag{font:.8rem system-ui,sans-serif;color:var(--mut)}
+pre{background:var(--code);padding:10px;border-radius:5px;overflow-x:auto;font:.84rem/1.45 ui-monospace,Menlo,Consolas,monospace;margin:8px 0}
+code{font:.88em ui-monospace,Menlo,Consolas,monospace;background:var(--code);padding:1px 4px;border-radius:3px}pre code{padding:0;background:none}
+table{border-collapse:collapse;width:100%;font:.9rem system-ui,sans-serif;display:block;overflow-x:auto}td,th{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+.w{color:var(--warn)}ul{margin:6px 0;padding-left:20px}.hide{display:none}
+</style></head><body>
+<header><h1>CNS Crypto Cheatsheet: RSA, ElGamal, DSA, key distribution</h1>
+<input id="q" type="search" placeholder="Zoek (bv. wiener, nonce, crt, hex, kerberos)">
+<nav><a href="#start">Start</a><a href="#conv">Conversies</a><a href="#rsa">RSA</a><a href="#eg">ElGamal</a><a href="#dsa">DSA</a><a href="#kd">Key distribution</a><a href="#tools">Tools</a><a href="#tree">Beslisboom</a></nav></header>
+<main>
+
+<h2 id="start">Start: werkwijze op de toets</h2>
+<div class="card"><h3>Eerste 2 minuten per opgave</h3><ul>
+<li>Lees de JSON/TXT: welke parameters? (<code>n, e, c, p, q, g, y, r, s</code>)</li>
+<li>Vergelijk groottes: bits van c tegenover n, e tegenover n, kleine of grote p.</li>
+<li>Zoek herhalingen: dezelfde c, c1 of r twee keer? Dezelfde n bij twee ciphertexten?</li>
+<li>Flag-formaat is <code>cns{...}</code>. Zet elk resultaat om naar bytes en controleer dat.</li>
+<li>Controleer je tussenresultaat altijd: <code>r**3==c</code>, <code>pow(g,x,p)==y</code>, <code>p*q==n</code>.</li></ul></div>
+
+<h2 id="conv">Conversies en basisfuncties</h2>
+<div class="card"><h3>Kopieer dit bovenaan elk script</h3>
+<pre><code>from math import gcd, isqrt
+l2b = lambda m: m.to_bytes((m.bit_length()+7)//8, "big")   # int -> bytes (long_to_bytes)
+b2l = lambda b: int.from_bytes(b, "big")                    # bytes -> int (bytes_to_long)
+inv = lambda a, m: pow(a, -1, m)                            # modulaire inverse (Python 3.8+)
+
+def iroot(x, k):                  # integer k-de wortel, floor; check: iroot(x,k)**k == x
+    lo, hi = 0, 2**(x.bit_length()//k + 1)
+    while lo &lt; hi:
+        mid = (lo+hi)//2
+        if mid**k &lt; x: lo = mid+1
+        else: hi = mid
+    return lo if lo**k == x else lo-1
+
+def egcd(a, b):                   # (g, x, y) met a*x + b*y = g
+    if b == 0: return a, 1, 0
+    g, x, y = egcd(b, a % b)
+    return g, y, x - (a//b)*y
+
+def crt(cs, ns):                  # x = ci mod ni, ni onderling copriem
+    N = 1
+    for n in ns: N *= n
+    return sum(c*(N//n)*inv(N//n, n) for c, n in zip(cs, ns)) % N</code></pre></div>
+<div class="card"><h3>Hex, ASCII, decimaal, base64</h3>
+<table><tr><th>Van</th><th>Naar</th><th>Python</th></tr>
+<tr><td>int</td><td>bytes / tekst</td><td><code>l2b(m)</code>, <code>l2b(m).decode()</code></td></tr>
+<tr><td>bytes</td><td>int</td><td><code>b2l(b"cns{")</code></td></tr>
+<tr><td>hex-string</td><td>bytes</td><td><code>bytes.fromhex("636e73")</code> (even aantal tekens, anders voorloop-0)</td></tr>
+<tr><td>bytes</td><td>hex</td><td><code>b.hex()</code></td></tr>
+<tr><td>hex-string</td><td>int</td><td><code>int("63f", 16)</code></td></tr>
+<tr><td>int</td><td>hex</td><td><code>hex(m)</code> of <code>format(m,"x")</code></td></tr>
+<tr><td>bytes</td><td>base64</td><td><code>import base64; base64.b64encode(b)</code>, <code>b64decode(s)</code></td></tr>
+<tr><td>bytes</td><td>binair</td><td><code>bin(b2l(b))</code></td></tr>
+<tr><td>XOR</td><td>bytes</td><td><code>bytes(a^b for a,b in zip(x,y))</code></td></tr>
+<tr><td>tekst</td><td>sha256 als int</td><td><code>import hashlib; int(hashlib.sha256(s.encode()).hexdigest(),16)</code></td></tr></table>
+<p class="tag">Valkuilen: <code>decode()</code> faalt, dan is het niet de juiste m. Bij blokken eerst <code>to_bytes(blokgrootte,"big")</code> zodat voorloopnullen blijven. Eerst <code>.strip()</code> op input met nieuwe regels.</p></div>
+<div class="card"><h3>Bestanden inlezen</h3>
+<pre><code>import json, re
+d = json.load(open("challenge.json"))
+nums = [int(x) for x in re.findall(r"=\s*(\d+)", open("file.txt").read())]   # c1 = ..., n = ...</code></pre></div>
+
+<h2 id="rsa">RSA</h2>
+<div class="card"><h3>Basis</h3><p>n=p·q, φ=(p−1)(q−1), e·d≡1 mod φ. Encrypt <code>c=pow(m,e,n)</code>, decrypt <code>m=pow(c,d,n)</code>. Met p en q: <code>d=pow(e,-1,(p-1)*(q-1))</code>. Handtekening: <code>s=pow(h,d,n)</code>, controle <code>pow(s,e,n)==h</code>. Blokken: m moet kleiner zijn dan n, dus lange tekst gaat in blokken van minder dan bitlengte(n)/8 bytes.</p></div>
+
+<div class="card"><h3>1. Kleine e, kleine m (geen padding)</h3>
+<p class="tag">Herken: e=3, c is veel korter dan n, of meerdere gelijke ciphertexten.</p>
+<pre><code>m = iroot(c, e); assert pow(m, e) == c; print(l2b(m))
+# m^e net groter dan n? probeer c + k*n
+for k in range(100000):
+    m = iroot(c + k*n, e)
+    if pow(m, e) == c + k*n: print(l2b(m)); break</code></pre></div>
+
+<div class="card"><h3>2. Håstad broadcast (zelfde m, e ontvangers, verschillende n)</h3>
+<p class="tag">Herken: e=3 met drie n en drie c. Algemeen: minstens e ciphertexten bij exponent e.</p>
+<pre><code>x = crt([c1,c2,c3], [n1,n2,n3]); m = iroot(x, 3); assert m**3 == x; print(l2b(m))</code></pre>
+<p>Zijn de n niet copriem? Dan geeft <code>gcd(n1,n2)</code> direct een priemfactor, zie "gedeelde priemfactor".</p></div>
+
+<div class="card"><h3>3. Common modulus (zelfde n, twee e, zelfde m)</h3>
+<p class="tag">Herken: één n, e1 en e2 met gcd(e1,e2)=1, twee ciphertexten.</p>
+<pre><code>g, a, b = egcd(e1, e2); assert g == 1          # a*e1 + b*e2 = 1
+def pw(c, x): return pow(c, x, n) if x &gt;= 0 else pow(inv(c, n), -x, n)
+m = pw(c1, a) * pw(c2, b) % n; print(l2b(m))</code></pre></div>
+
+<div class="card"><h3>4. Wiener (kleine d, e heel groot)</h3>
+<p class="tag">Herken: e bijna zo groot als n. Werkt voor d &lt; n<sup>1/4</sup>/3. Variant: Boneh-Durfee tot d &lt; n<sup>0.292</sup> (RsaCtfTool of Sage).</p>
+<pre><code>def cf(a, b):
+    q = []
+    while b: q.append(a//b); a, b = b, a % b
+    return q
+def convs(q):
+    h0, h1, k0, k1 = 0, 1, 1, 0
+    for a in q:
+        h0, h1 = h1, a*h1+h0; k0, k1 = k1, a*k1+k0
+        yield h1, k1
+for k, d in convs(cf(e, n)):
+    if k == 0 or (e*d-1) % k: continue
+    phi = (e*d-1)//k; s = n-phi+1; disc = s*s-4*n
+    if disc &gt;= 0 and isqrt(disc)**2 == disc:
+        print("d =", d); print(l2b(pow(c, d, n))); break</code></pre></div>
+
+<div class="card"><h3>5. Factoriseren van n</h3>
+<table><tr><th>Situatie</th><th>Methode</th></tr>
+<tr><td>n ≤ ~100 bit</td><td><code>sympy.factorint(n)</code>, Pollard rho, of yafu/msieve</td></tr>
+<tr><td>p en q dicht bij elkaar</td><td>Fermat</td></tr>
+<tr><td>p−1 heeft kleine priemfactoren</td><td>Pollard p−1</td></tr>
+<tr><td>twee n delen een priemgetal</td><td><code>gcd(n1,n2)</code></td></tr>
+<tr><td>n is een priemmacht of bevat kleine factor</td><td>trial division, <code>iroot</code></td></tr>
+<tr><td>n bekend in factordb</td><td>factordb.com (alleen als toegestaan, anders lokaal)</td></tr></table>
+<pre><code>from sympy import factorint            # pip install sympy
+p, q = list(factorint(n)); d = inv(e, (p-1)*(q-1))
+
+def rho(n, c=1):                      # Pollard rho
+    x = y = 2; d = 1
+    while d == 1:
+        x = (x*x+c) % n; y = (y*y+c) % n; y = (y*y+c) % n
+        d = gcd(abs(x-y), n)
+    return d if d != n else rho(n, c+1)
+
+def fermat(n):                        # p en q dicht bij elkaar
+    a = isqrt(n)+1
+    while True:
+        b2 = a*a-n; b = isqrt(b2)
+        if b*b == b2: return a-b, a+b
+        a += 1
+
+def pm1(n, B=10**6):                  # Pollard p-1
+    a = 2
+    for j in range(2, B):
+        a = pow(a, j, n); d = gcd(a-1, n)
+        if 1 &lt; d &lt; n: return d
+
+# blokdecryptie (Sifting sand)
+out = b"".join(pow(ci, d, n).to_bytes(8, "big") for ci in cts)[:original_length]</code></pre></div>
+
+<div class="card"><h3>6. Overige RSA-zwaktes</h3><ul>
+<li><b>Gedeelde priemfactor</b>: <code>p=gcd(n1,n2)</code>, dan q=n/p voor beide sleutels. Bij veel n: <code>gcd</code> over alle paren.</li>
+<li><b>Bekende φ(n) of d</b>: p+q=n−φ+1, los x²−(p+q)x+n=0 op. Bekende d en e geeft k=e·d−1, een veelvoud van φ (kans om n te factoriseren).</li>
+<li><b>Zelfde e bij twee c van m en m+a</b> (Franklin-Reiter): bekende lineaire relatie, gcd van polynomen in Sage.</li>
+<li><b>Deel van m of p bekend</b>: Coppersmith in Sage (<code>small_roots</code>).</li>
+<li><b>Chosen ciphertext / malleabiliteit</b>: <code>c' = c·2^e mod n</code> decrypt naar 2m.</li>
+<li><b>Handtekeningen</b>: textbook RSA is multiplicatief, s(m1)·s(m2)=s(m1·m2). Zonder padding en hash is vervalsen triviaal. Kleine e=3 met slechte padding: Bleichenbacher e=3.</li>
+<li><b>Bekende of kleine plaintextruimte</b>: brute-force alle kandidaten m en vergelijk <code>pow(m,e,n)==c</code>.</li>
+<li><b>Timing/fouten (CRT-RSA fault)</b>: een fout in één helft geeft <code>gcd(s_fout^e - m, n)=p</code>.</li>
+<li><b>p of q nul/negatief/zelfde</b>: controleer of n een kwadraat is (<code>isqrt(n)**2==n</code>), dan is p=q en φ=p(p−1).</li></ul></div>
+
+<h2 id="eg">ElGamal</h2>
+<div class="card"><h3>Basis</h3><p>Publiek: p, g, y=g<sup>x</sup> mod p. Encrypt met willekeurige k: <code>c1=pow(g,k,p)</code>, <code>c2=m·pow(y,k,p) % p</code>. Decrypt met x: <code>m = c2 * pow(c1, -x, p) % p</code> (of <code>c2*inv(pow(c1,x,p),p)</code>). Het masker is <code>s=y^k=c1^x</code>.</p></div>
+<div class="card"><h3>1. Hergebruikte nonce (zelfde c1)</h3>
+<p class="tag">Herken: c1 is gelijk bij twee ciphertexten.</p>
+<pre><code>m2 = c2_2 * m1 * inv(c2_1, p) % p    # m1 bekend (known plaintext)
+print(l2b(m2))
+# zonder bekende m1: m1/m2 = c2_1/c2_2, gok tekst/crib en vergelijk</code></pre></div>
+<div class="card"><h3>2. Voorspelbare of gerelateerde nonce</h3>
+<p class="tag">Herken: c1 verschillend, maar c1_2/c1_1 is klein of een macht van g (teller, k+1, k·a+b).</p>
+<pre><code>r = c1_flag * inv(c1_known, p) % p
+for t in range(-1000, 1001):
+    if pow(g, t, p) == r: print("k2 = k1 +", t)
+s1 = c2_known * inv(m_known, p) % p       # y^k1
+s2 = s1 * pow(y, t, p) % p                # y^(k1+t); t negatief geeft pow(y,t,p) met inverse
+m = c2_flag * inv(s2, p) % p; print(l2b(m))
+# k2 = a*k1 geeft s2 = s1^a en c1_2 = c1_1^a
+# k2 = a*k1 + b geeft s2 = s1^a * y^b</code></pre></div>
+<div class="card"><h3>3. Discrete logaritme (x uit y)</h3><ul>
+<li>Kleine p: <code>sympy.discrete_log(p, y, g)</code> of Baby-step giant-step.</li>
+<li>p−1 heeft alleen kleine priemfactoren: Pohlig-Hellman (<code>sympy.discrete_log</code> doet dit al intern, Sage <code>discrete_log</code>).</li>
+<li>g heeft kleine orde of y zit in een kleine subgroep: brute-force x binnen die orde.</li>
+<li>x klein (bv. 40 bit): BSGS in √x stappen.</li></ul>
+<pre><code>def bsgs(g, y, p, N):                 # zoekt x &lt; N met g^x = y
+    m = isqrt(N)+1
+    tab = {pow(g, j, p): j for j in range(m)}
+    f = inv(pow(g, m, p), p); cur = y
+    for i in range(m):
+        if cur in tab: return i*m + tab[cur]
+        cur = cur*f % p</code></pre></div>
+<div class="card"><h3>4. Overige ElGamal-zwaktes</h3><ul>
+<li><b>Malleabiliteit</b>: (c1, 2·c2) decrypt naar 2m. Geen integriteit.</li>
+<li><b>Bekend x, nonce verloren</b>: <code>m=c2*pow(c1,-x,p)%p</code>.</li>
+<li><b>Slechte g of p</b>: controleer of p priem is en g een generator of subgroep van grote orde.</li>
+<li><b>Bekende m en bekende k</b>: y=(c2/m)^(1/k) mod (p−1) alleen bij invertibele k, anders mogelijke aanval op x.</li></ul></div>
+
+<h2 id="dsa">Digitale handtekeningen (DSA, ElGamal-signatures)</h2>
+<div class="card"><h3>DSA-formules</h3><p>Parameters p, q (q deelt p−1), g (orde q), x privé, y=g<sup>x</sup> mod p. Teken met nonce k: <code>r=pow(g,k,p)%q</code>, <code>s=inv(k,q)*(h+x*r)%q</code>. Verifieer: <code>w=inv(s,q); u1=h*w%q; u2=r*w%q; v=pow(g,u1,p)*pow(y,u2,p)%p%q; v==r</code>. De hash is vaak <code>int(sha256(m).hexdigest(),16) % q</code>, lees de opgave.</p></div>
+<div class="card"><h3>1. Hergebruikte k (zelfde r)</h3>
+<p class="tag">Herken: twee handtekeningen met dezelfde r.</p>
+<pre><code>import hashlib
+H = lambda m: int(hashlib.sha256(m.encode()).hexdigest(), 16) % q
+k = (H(m1) - H(m2)) * inv(s1 - s2, q) % q
+x = (s1*k - H(m1)) * inv(r, q) % q
+assert pow(g, x, p) == y
+# sleutel afgeleid uit x (voorbeeld): XOR met sha256(f"{x}:{i}") blokken
+ks = b"".join(hashlib.sha256(f"{x}:{i}".encode()).digest() for i in range(10))
+print(bytes(a^b for a, b in zip(ct, ks)))</code></pre></div>
+<div class="card"><h3>2. Andere nonce-fouten</h3><ul>
+<li><b>Bekende k</b>: <code>x=(s*k-h)*inv(r,q)%q</code>.</li>
+<li><b>Lineair verband k2=a·k1+b</b>: twee vergelijkingen, twee onbekenden (k1 en x). Oplossen mod q.</li>
+<li><b>Kleine k (bv. &lt; 2<sup>30</sup>) of k uit kleine ruimte</b>: brute-force k, controleer <code>pow(g,k,p)%q==r</code>.</li>
+<li><b>Gedeeltelijk bekende k (bias)</b>: hidden number problem met lattice (LLL, Sage). Nodig bij veel handtekeningen.</li>
+<li><b>Dezelfde x bij verschillende sleutelparen</b>: vergelijk y waarden.</li>
+<li><b>r=0 of s=0, of q niet priem</b>: ongeldige handtekening, wordt soms zonder controle geaccepteerd.</li></ul></div>
+<div class="card"><h3>3. ElGamal-handtekening en RSA-handtekening</h3><ul>
+<li>ElGamal: r=g<sup>k</sup> mod p, s=(h−x·r)·k<sup>−1</sup> mod (p−1). Hergebruikte k geeft s1−s2 = (h1−h2)·k<sup>−1</sup> mod (p−1), los k op (gcd kan &gt;1, probeer alle oplossingen), dan x.</li>
+<li>Bij ElGamal-handtekeningen moet je de hash of het bericht controleren: zonder hash kun je vervalsen (existential forgery).</li>
+<li>RSA: textbook-handtekeningen zijn multiplicatief (zie RSA 6). Blinding laat iemand een bericht tekenen zonder het te zien.</li></ul></div>
+
+<h2 id="kd">Key distribution</h2>
+<div class="card"><h3>Diffie-Hellman</h3><p>A kiest a, stuurt A=g<sup>a</sup>; B kiest b, stuurt B=g<sup>b</sup>. Gedeelde sleutel <code>K=pow(B,a,p)=pow(A,b,p)</code>. Aanval op bekende publieke waarden is een discrete log (zie ElGamal). Afleiden: <code>key=sha256(str(K).encode()).digest()</code> (kijk wat de opgave doet).</p>
+<ul><li><b>Man-in-the-middle</b>: Mallory wisselt met A en B elk een eigen sleutel uit, want DH is niet geauthenticeerd. Oplossing: handtekeningen of certificaten.</li>
+<li><b>Kleine subgroep</b>: een aanvaller stuurt een element van kleine orde, K ligt in een kleine verzameling, brute-force.</li>
+<li><b>Kleine exponent of kleine p</b>: BSGS of Pohlig-Hellman voor a of b, dan K berekenen.</li></ul></div>
+<div class="card"><h3>Needham-Schroeder (symmetrisch)</h3>
+<pre><code>1. A -&gt; S : A, B, Na
+2. S -&gt; A : {Na, B, Kab, {Kab, A}Kb}Ka
+3. A -&gt; B : {Kab, A}Kb
+4. B -&gt; A : {Nb}Kab
+5. A -&gt; B : {Nb-1}Kab</code></pre>
+<p>Zwakte (Denning-Sacco): bericht 3 heeft geen tijdstempel, dus een aanvaller met een gecompromitteerde oude Kab kan het opnieuw afspelen (replay). Nonces Na en Nb voorkomen replay van bericht 2 en 4. Asymmetrische versie (Lowe): man-in-the-middle-aanval, verholpen door B's identiteit in bericht 2 op te nemen.</p></div>
+<div class="card"><h3>Kerberos</h3><ul>
+<li>Client stuurt naam naar AS, krijgt TGT en sessiesleutel, versleuteld met sleutel afgeleid van het wachtwoord.</li>
+<li>Met de TGT vraagt de client bij de TGS een service-ticket aan, plus authenticator (naam en tijdstempel) versleuteld met de sessiesleutel.</li>
+<li>Client toont het service-ticket en een nieuwe authenticator aan de service. Tijdstempels beperken replay, klokken moeten dus ongeveer gelijk lopen.</li>
+<li>Zwaktes: wachtwoordraden op het AS-antwoord, afhankelijk van KDC, kloksynchronisatie.</li></ul></div>
+<div class="card"><h3>Sleutelverdeling in het algemeen</h3><ul>
+<li><b>Hybride</b>: RSA of DH versleutelt een symmetrische sessiesleutel (bv. AES).</li>
+<li><b>PKI/X.509</b>: een CA tekent de binding tussen identiteit en publieke sleutel. Controleer keten, geldigheid en intrekking (CRL, OCSP).</li>
+<li><b>Public key distribution</b>: publieke aankondiging, publiek directory, authority, certificaten (volgorde van sterkte).</li>
+<li><b>Forward secrecy</b>: ephemeral DH, een compromis van de lange-termijnsleutel onthult oude sessies niet.</li>
+<li><b>Authenticatie</b>: zonder handtekening of MAC kan DH niet vertrouwd worden.</li></ul></div>
+
+<h2 id="tools">Tools en pagina's om vooraf op te slaan</h2>
+<div class="card"><ul>
+<li><b>Python</b>: <code>pip install sympy gmpy2 pycryptodome owiener</code>. Controleer of <code>pow(x,-1,m)</code> werkt (Python ≥ 3.8).</li>
+<li><b>RsaCtfTool</b> (github.com/RsaCtfTool/RsaCtfTool): wiener, hastads, cube_root, fermat, common modulus. Zie <code>--help</code>.</li>
+<li><b>CyberChef offline</b> (github.com/gchq/CyberChef/releases): hex, base64, XOR, "Magic".</li>
+<li><b>SageMath</b>: lattices, Coppersmith, discrete_log, elliptische krommen.</li>
+<li><b>yafu / msieve / cado-nfs</b>: factoriseren van middelgrote n.</li>
+<li><b>openssl</b>: <code>openssl rsa -pubin -in key.pem -text -noout</code>.</li>
+<li><b>Pagina's opslaan</b>: ctf-wiki.org (crypto/asymmetric/rsa), Boneh "Twenty Years of Attacks on the RSA Cryptosystem", cryptohack.org, Wikipedia (RSA, Wiener, Coppersmith, CRT, ElGamal, DSA, DH, Pohlig-Hellman, BSGS, Needham-Schroeder, Kerberos), je slides.</li>
+<li>Controleer in het regeldocument wat is toegestaan. Geen AI, zoekmachines of communicatie.</li></ul></div>
+
+<h2 id="tree">Beslisboom</h2>
+<div class="card"><table>
+<tr><th>Wat zie je?</th><th>Aanval</th></tr>
+<tr><td>RSA, e=3, c kort of gelijke c's</td><td>iroot (RSA 1)</td></tr>
+<tr><td>RSA, e klein, meerdere n, zelfde m</td><td>CRT en iroot (Håstad)</td></tr>
+<tr><td>RSA, één n, twee e</td><td>Common modulus</td></tr>
+<tr><td>RSA, e enorm</td><td>Wiener, anders Boneh-Durfee</td></tr>
+<tr><td>RSA, kleine n</td><td>factorint, rho</td></tr>
+<tr><td>RSA, meerdere n</td><td>gcd tussen alle paren</td></tr>
+<tr><td>RSA, p≈q</td><td>Fermat</td></tr>
+<tr><td>ElGamal, zelfde c1</td><td>Verhouding c2 met known plaintext</td></tr>
+<tr><td>ElGamal, c1 gerelateerd</td><td>Zoek k2=a·k1+b, gebruik g<sup>t</sup></td></tr>
+<tr><td>ElGamal/DH, kleine p of gladde p−1</td><td>discrete_log, Pohlig-Hellman, BSGS</td></tr>
+<tr><td>DSA, zelfde r</td><td>k en x berekenen</td></tr>
+<tr><td>DSA, k klein of voorspelbaar</td><td>Brute-force, lineair stelsel</td></tr>
+<tr><td>DSA, veel handtekeningen met gedeeltelijke k</td><td>Lattice (Sage)</td></tr>
+<tr><td>Protocol-opgave</td><td>Zoek replay, MITM, ontbrekende authenticatie</td></tr></table></div>
+</main>
+<script>
+const q=document.getElementById('q');
+q.addEventListener('input',()=>{const t=q.value.toLowerCase();
+document.querySelectorAll('.card').forEach(c=>c.classList.toggle('hide',t&&!c.textContent.toLowerCase().includes(t)));});
+</script></body></html>
